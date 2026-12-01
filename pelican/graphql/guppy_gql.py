@@ -49,18 +49,41 @@ class GuppyGQL(BaseGQL):
             r = []
         return r
 
-    def _graphql_auth_resource_path(self, filters=None):
+    def auth_resource_paths(self, filters: str) -> list[str]:
+        """
+        Get the distinct `auth_resource_path` of every record that matches the filter.
+
+        Guppy pages through every distinct value of a text aggregation, so the
+        result is complete for any number of records.
+
+        Args:
+            filters (str): JSON object with the Guppy `filter`, as passed to `execute`.
+
+        Returns:
+            list[str]: The sorted authz resource paths.
+
+        Raises:
+            Exception: If Guppy returns an error status.
+            ValueError: If Guppy returns no aggregation, for example on a query error.
+        """
         self.url = f"{self.hostname}/guppy/graphql"
-        query = f"query($filter: JSON) {{ {self.node}(first: 10000, filter: $filter, accessibility: accessible) {{ auth_resource_path }} }}"
-        query_json = {"query": query}
-        if filters:
-            query_json["variables"] = filters
-        r = BaseGQL._execute(self, query_json)
+        query = f"query($filter: JSON) {{ _aggregation {{ {self.node}(filter: $filter, accessibility: accessible) {{ auth_resource_path {{ histogram {{ key }} }} }} }} }}"
+        r = BaseGQL._execute(self, {"query": query, "variables": filters})
         try:
-            r = r["data"][self.node]
-        except KeyError:
-            r = []
-        return r
+            buckets = r["data"]["_aggregation"][self.node]["auth_resource_path"][
+                "histogram"
+            ]
+        except (KeyError, TypeError):
+            raise ValueError(
+                f"Guppy returned no auth_resource_path aggregation: {r.get('errors')}"
+            ) from None
+        # A commons with `aggregationIncludeMissingData` adds a bucket for records
+        # with no path, keyed by its missing-data alias instead of an authz path.
+        return sorted(
+            bucket["key"]
+            for bucket in buckets
+            if isinstance(bucket["key"], str) and bucket["key"].startswith("/")
+        )
 
     def execute(self, filters=None):
         count = self._count(filters)

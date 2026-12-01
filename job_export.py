@@ -12,6 +12,7 @@ from pyspark import SparkConf
 from pyspark.sql import SparkSession
 import requests
 
+from pelican.audit import AuditClient, load_audit_config, log_export
 from pelican.dictionary import init_dictionary, DataDictionaryTraversal
 from pelican.graphql.guppy_gql import GuppyGQL
 from pelican.jobs import export_pfb_job
@@ -27,6 +28,8 @@ if __name__ == "__main__":
     access_format = os.environ["ACCESS_FORMAT"]
     # the PFB file and indexd/mds records expire after 14 days by default
     record_expiration_days = os.environ.get("RECORD_EXPIRATION_DAYS", 14)
+    audit_config = load_audit_config(os.environ)
+    audit_client = AuditClient(audit_config) if audit_config else None
 
     logger.info("This is the format")
     logger.info(access_format)
@@ -175,14 +178,7 @@ if __name__ == "__main__":
 
         md5_digest = md5_sum.hexdigest()
 
-        # get authz fields
-        auth_paths = gql._graphql_auth_resource_path(filters=filters)
-
-        authz = []
-        if len(auth_paths) > 0:
-            for path in auth_paths:
-                if path["auth_resource_path"] not in authz:
-                    authz.append(path["auth_resource_path"])
+        authz = gql.auth_resource_paths(filters=filters)
 
         hostname = os.environ["GEN3_HOSTNAME"]
         COMMONS = "https://" + hostname + "/"
@@ -234,7 +230,25 @@ if __name__ == "__main__":
         )
 
         # send s3 link and information to indexd to create guid and send it back
-        print("[out] {}".format(indexd_record["did"]))
+        output = indexd_record["did"]
 
     else:
-        print("[out] {}".format(s3file))
+        output = s3file
+
+    if audit_client is not None:
+        additional_data = {
+            "root_node": root_node,
+            "access_format": access_format,
+            "node_count": len(case_ids),
+        }
+        if access_format == "guid":
+            additional_data["output_guid"] = output
+        log_export(
+            audit_client,
+            access_token,
+            input_data,
+            lambda: gql.auth_resource_paths(filters=filters),
+            additional_data,
+        )
+
+    print("[out] {}".format(output))
