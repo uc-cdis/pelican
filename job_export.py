@@ -27,7 +27,7 @@ if __name__ == "__main__":
     input_data = os.environ["INPUT_DATA"]
     access_format = os.environ["ACCESS_FORMAT"]
     # the PFB file and indexd/mds records expire after 14 days by default
-    record_expiration_days = os.environ.get("RECORD_EXPIRATION_DAYS", 14)
+    record_expiration_days = int(os.environ.get("RECORD_EXPIRATION_DAYS", 14))
     audit_config = load_audit_config(os.environ)
     audit_client = AuditClient(audit_config) if audit_config else None
 
